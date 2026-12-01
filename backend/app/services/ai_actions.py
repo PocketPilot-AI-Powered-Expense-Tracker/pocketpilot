@@ -171,7 +171,8 @@ async def _build(db, user_id, a: ActionAI, today: date, routines: list[dict], up
 async def _context_lists(db, user_id, today: date) -> tuple[list[dict], list[dict]]:
     rdocs = await db.recurring_rules.find({"user_id": user_id, "active": True}).to_list(None)
     routines = [{"id": str(r["_id"]), "name": r["name"], "amount_paise": r["amount_paise"], "category": r["category"],
-                 "frequency": r["frequency"], "weekday": r.get("weekday"), "day_of_month": r.get("day_of_month")} for r in rdocs]
+                 "frequency": r.get("frequency") if r.get("deduction_mode") == "auto" else None,
+                 "weekday": r.get("weekday"), "day_of_month": r.get("day_of_month")} for r in rdocs]
     occ = await occurrence_service.list_occurrences(db, user_id, today, today + timedelta(days=13), "planned")
     upcoming = [{"id": o.id, "name": o.name, "date": o.scheduled_date.isoformat(), "amount_paise": o.amount_paise} for o in occ]
     return routines, upcoming
@@ -179,8 +180,11 @@ async def _context_lists(db, user_id, today: date) -> tuple[list[dict], list[dic
 
 def _ai_prompt(text: str, today: date, routines: list[dict], upcoming: list[dict]) -> str:
     def rp(r):
-        sched = r["frequency"] + (f" on {WEEKDAYS[r['weekday']]}" if r["weekday"] is not None else "") + \
-            (f" on day {r['day_of_month']}" if r["day_of_month"] else "")
+        if not r["frequency"]:
+            sched = "tap item (recorded each time the user taps Spent)"
+        else:
+            sched = r["frequency"] + (f" on {WEEKDAYS[r['weekday']]}" if r["weekday"] is not None else "") + \
+                (f" on day {r['day_of_month']}" if r["day_of_month"] else "")
         return f"- id={r['id']} | {r['name']} | ₹{r['amount_paise'] / 100:g} | {r['category']} | {sched}"
     lines = [f"TODAY: {today.isoformat()} ({WEEKDAYS[today.weekday()]})",
              f"CATEGORIES: {', '.join(CATEGORY_LABELS)}",

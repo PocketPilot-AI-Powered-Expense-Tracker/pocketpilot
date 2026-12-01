@@ -119,7 +119,7 @@ def test_dashboard_marks_modes(client, budget_user):
     client.post("/api/routines", json={**TEA, "start_date": "2026-11-15"}, headers=h)
     d = client.get("/api/analytics/dashboard", headers=h).json()
     modes = {o["name"]: o["deduction_mode"] for o in d["upcoming"]}
-    assert modes == {"Room rent": "auto", "Tea": "manual"}
+    assert modes == {"Room rent": "auto"}  # tap items are never planned, so Tea is not "coming up"
 
 
 def test_first_dashboard_load_counts_auto_deduction(client, budget_user):
@@ -177,15 +177,12 @@ def test_yes_deducts_this_month_on_due_date_once(client, budget_user):
     assert [(o["original_date"], o["status"]) for o in occ] == [("2026-11-01", "spent")]
 
 
-def test_yes_in_tap_mode_records_immediately(client, budget_user):
+def test_deduct_this_month_rejected_for_tap_items(client, budget_user):
+    """Tap items have no due dates, so "deduct for this month" doesn't apply to them."""
     h = budget_user["headers"]
-    client.post("/api/routines", json={**NEW_RENT, "deduction_mode": "manual", "deduct_this_month": True}, headers=h)
-    exp = expenses(client, h)["items"][0]
-    assert exp["date"] == "2026-11-01" and exp["auto_deducted"] is False
-    # Deleting a tap-mode one puts the date back as "did this happen?" (planned, overdue)
-    client.delete(f"/api/expenses/{exp['id']}", headers=h)
-    occ = client.get("/api/occurrences", headers=h).json()[0]
-    assert occ["status"] == "planned" and expenses(client, h)["total"] == 0
+    res = client.post("/api/routines", json={**NEW_RENT, "deduction_mode": "manual", "deduct_this_month": True}, headers=h)
+    assert res.status_code == 422
+    assert expenses(client, h)["total"] == 0
 
 
 def test_deleting_this_month_auto_expense_skips_it(client, budget_user):

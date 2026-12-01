@@ -1,6 +1,7 @@
 import { WEEKDAYS } from './constants'
 
 export function describeSchedule(r) {
+  if (r.deduction_mode !== 'auto' || !r.frequency) return 'Tap Spent each time you buy it'
   if (r.frequency === 'daily') return 'Every day'
   if (r.frequency === 'weekly') return `Every ${WEEKDAYS[r.weekday]}`
   const n = r.day_of_month

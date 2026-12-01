@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.deps import get_current_user
 from app.db.mongo import get_db
-from app.schemas.routine import (OccurrenceOut, OccurrenceStatus, RescheduleRequest, RoutineIn, RoutineOut,
-                                 SpendRequest, SpendResult)
+from app.schemas.expense import ExpenseOut
+from app.schemas.routine import (OccurrenceOut, OccurrenceStatus, QuickSpendRequest, RescheduleRequest, RoutineIn,
+                                 RoutineOut, SpendRequest, SpendResult)
 from app.services import occurrence_service, routine_service
 
 router = APIRouter(prefix="/api/routines", tags=["recurring routines"])
@@ -40,6 +41,12 @@ async def pause(rule_id: str, user=Depends(get_current_user), db=Depends(get_db)
 @router.post("/{rule_id}/resume", response_model=RoutineOut)
 async def resume(rule_id: str, user=Depends(get_current_user), db=Depends(get_db)):
     return await routine_service.set_active(db, user["_id"], rule_id, True)
+
+
+@router.post("/{rule_id}/spend", response_model=ExpenseOut, status_code=status.HTTP_201_CREATED)
+async def spend_now(rule_id: str, data: QuickSpendRequest | None = None, user=Depends(get_current_user), db=Depends(get_db)):
+    """Tap item: record one expense today (saved price, or a one-off amount_paise)."""
+    return await routine_service.spend_now(db, user["_id"], rule_id, data or QuickSpendRequest())
 
 
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)

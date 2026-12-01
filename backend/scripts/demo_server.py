@@ -73,11 +73,10 @@ def seed() -> None:
     c.post("/api/income", json={"amount_paise": 800000, "source": "Pocket money", "date": start.isoformat(),
                                 "counts_as_planned": True})
     c.post("/api/income", json={"amount_paise": 100000, "source": "Gift", "date": d(1), "description": "From grandma"})
-    c.post("/api/routines", json={"name": "Tea", "amount_paise": 3000, "category": "food", "frequency": "daily"})
-    c.post("/api/routines", json={"name": "Outside food", "amount_paise": 20000, "category": "food",
-                                  "frequency": "weekly", "weekday": 6})
-    c.post("/api/routines", json={"name": "Movie", "amount_paise": 30000, "category": "entertainment",
-                                  "frequency": "monthly", "day_of_month": 20})
+    c.post("/api/routines", json={"name": "Tea", "amount_paise": 3000, "category": "food", "deduction_mode": "manual"})
+    c.post("/api/routines", json={"name": "Outside food", "amount_paise": 20000, "category": "food", "deduction_mode": "manual"})
+    c.post("/api/routines", json={"name": "Movie night", "amount_paise": 30000, "category": "entertainment",
+                                  "frequency": "monthly", "day_of_month": 28, "deduction_mode": "auto"})
     now = dates.utc_now()
     for app_name, title, text, mins in [
         ("phonepe", "Payment Successful", "₹120 paid to Campus Cafe. UPI Ref No. 432112345678", 90),

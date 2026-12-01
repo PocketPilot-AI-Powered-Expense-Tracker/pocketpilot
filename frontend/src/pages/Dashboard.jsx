@@ -189,7 +189,7 @@ export default function Dashboard() {
           {spendMsg.text && <div className="mb-2"><Alert type={spendMsg.type}>{spendMsg.text}</Alert></div>}
           {data.upcoming.length === 0 ? (
             <EmptyState icon={CalendarClock} title="Nothing coming up">
-              Add a recurring expense, like rent or daily tea, and PocketPilot keeps money aside for it.
+              Automatic expenses like rent or subscriptions appear here before their due date, with money kept aside for them.
             </EmptyState>
           ) : (
             <ul className="divide-y divide-slate-100">

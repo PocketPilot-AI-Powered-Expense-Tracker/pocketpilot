@@ -1,7 +1,10 @@
 """Recurring rules, planned occurrences and how they interact with the budget."""
 import asyncio
 
-TEA = {"name": "Tea", "amount_paise": 3000, "category": "food", "frequency": "daily"}
+# A scheduled (automatic) daily item starting tomorrow, so nothing is auto-deducted yet and the
+# planned-occurrence features (skip, move, mark spent early) can be tested. 16..30 Nov = 15 dates.
+TEA = {"name": "Tea", "amount_paise": 3000, "category": "food", "frequency": "daily",
+       "deduction_mode": "auto", "start_date": "2026-11-16"}
 
 
 def safe(client, h):
@@ -21,13 +24,13 @@ def make_tea(client, h, **extra):
 def test_routine_generates_occurrences_from_start_date(client, budget_user):
     h = budget_user["headers"]
     rule = make_tea(client, h)
-    assert rule["start_date"] == "2026-11-15" and rule["active"]
+    assert rule["start_date"] == "2026-11-16" and rule["active"]
     occ = occurrences(client, h)
-    # 15..30 Nov = 16 daily occurrences, none before the start date
-    assert len(occ) == 16
-    assert occ[0]["scheduled_date"] == "2026-11-15" and all(o["status"] == "planned" for o in occ)
+    # 16..30 Nov = 15 daily occurrences, none before the start date
+    assert len(occ) == 15
+    assert occ[0]["scheduled_date"] == "2026-11-16" and all(o["status"] == "planned" for o in occ)
     # Listing again does not create duplicates
-    assert len(occurrences(client, h)) == 16
+    assert len(occurrences(client, h)) == 15
 
 
 def test_planned_occurrences_reserve_but_are_not_expenses(client, budget_user):
@@ -35,7 +38,7 @@ def test_planned_occurrences_reserve_but_are_not_expenses(client, budget_user):
     make_tea(client, h)
     s = safe(client, h)
     assert s["actual_expenses_paise"] == 0
-    assert s["reserved_upcoming_paise"] == 16 * 3000
+    assert s["reserved_upcoming_paise"] == 15 * 3000
     assert client.get("/api/expenses", headers=h).json()["total"] == 0
 
 
@@ -46,7 +49,7 @@ def test_weekly_and_monthly_validation(client, budget_user):
     sunday = client.post("/api/routines", json={**TEA, "name": "Outside food", "amount_paise": 20000,
                                                "frequency": "weekly", "weekday": 6}, headers=h).json()
     dates = [o["scheduled_date"] for o in occurrences(client, h) if o["rule_id"] == sunday["id"]]
-    assert dates == ["2026-11-15", "2026-11-22", "2026-11-29"]
+    assert dates == ["2026-11-22", "2026-11-29"]
 
 
 def test_skip_releases_reserved_and_restore_brings_it_back(client, budget_user):
@@ -58,7 +61,7 @@ def test_skip_releases_reserved_and_restore_brings_it_back(client, budget_user):
     assert res.status_code == 200 and res.json()["status"] == "skipped"
     assert safe(client, h)["reserved_upcoming_paise"] == before - 3000
     # Skipped occurrence is not re-generated
-    assert len(occurrences(client, h)) == 16
+    assert len(occurrences(client, h)) == 15
     assert client.post(f"/api/occurrences/{occ['id']}/skip", headers=h).status_code == 409
     assert client.post(f"/api/occurrences/{occ['id']}/restore", headers=h).json()["status"] == "planned"
     assert safe(client, h)["reserved_upcoming_paise"] == before
@@ -72,10 +75,10 @@ def test_reschedule_updates_same_occurrence(client, budget_user):
     assert res.status_code == 200
     moved = res.json()
     assert moved["id"] == occ["id"] and moved["scheduled_date"] == "2026-11-20"
-    assert moved["original_date"] == "2026-11-15" and moved["rescheduled"]
+    assert moved["original_date"] == "2026-11-16" and moved["rescheduled"]
     # No new occurrence is generated for the original date
     all_occ = occurrences(client, h)
-    assert len(all_occ) == 16
+    assert len(all_occ) == 15
     assert sum(o["scheduled_date"] == "2026-11-20" for o in all_occ) == 2
     assert client.post(f"/api/occurrences/{occ['id']}/reschedule", json={"new_date": "2026-11-01"},
                        headers=h).status_code == 422
@@ -155,7 +158,7 @@ def test_pause_removes_future_plans_and_resume_restores(client, budget_user):
     assert safe(client, h)["reserved_upcoming_paise"] == 0
     assert occurrences(client, h) == []
     client.post(f"/api/routines/{rule['id']}/resume", headers=h)
-    assert safe(client, h)["reserved_upcoming_paise"] == 16 * 3000
+    assert safe(client, h)["reserved_upcoming_paise"] == 15 * 3000
 
 
 def test_edit_routine_updates_future_plans(client, budget_user):
@@ -164,9 +167,9 @@ def test_edit_routine_updates_future_plans(client, budget_user):
     occ = occurrences(client, h)
     client.post(f"/api/occurrences/{occ[0]['id']}/spend", headers=h)  # history must be kept
     res = client.put(f"/api/routines/{rule['id']}", json={**TEA, "amount_paise": 4000}, headers=h)
-    assert res.status_code == 200 and res.json()["start_date"] == "2026-11-15"
+    assert res.status_code == 200 and res.json()["start_date"] == "2026-11-16"
     after = occurrences(client, h)
-    assert len(after) == 16
+    assert len(after) == 15
     assert after[0]["status"] == "spent" and after[0]["amount_paise"] == 3000
     assert all(o["amount_paise"] == 4000 for o in after[1:])
 

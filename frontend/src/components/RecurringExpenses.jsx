@@ -1,8 +1,9 @@
-import { CalendarClock, Pause, Pencil, Play, Plus, Repeat, Trash2, Zap, Hand } from 'lucide-react'
+import { CalendarClock, Check, Hand, IndianRupee, Pause, Pencil, Play, Plus, Repeat, Trash2, Undo2, X, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAsync } from '../hooks/useAsync'
 import { routineService } from '../services/routineService'
+import { expenseService } from '../services/transactionService'
 import { CATEGORIES, PAYMENT_METHODS, WEEKDAYS } from '../utils/constants'
 import { fmtDate, toISO, todayISO } from '../utils/dates'
 import { getErrorMessage } from '../utils/errors'
@@ -14,17 +15,17 @@ import { Alert, Button, Card, EmptyState, Field, Select } from './ui'
 
 const EXAMPLES = [
   { name: 'Room rent', amount: '6000', category: 'rent', frequency: 'monthly', day_of_month: '1', deduction_mode: 'auto' },
-  { name: 'Tea', amount: '30', category: 'food', frequency: 'daily', deduction_mode: 'manual' },
-  { name: 'Outside food', amount: '200', category: 'food', frequency: 'weekly', weekday: '6', deduction_mode: 'manual' },
+  { name: 'Tea', amount: '30', category: 'food', deduction_mode: 'manual' },
+  { name: 'Outside food', amount: '200', category: 'food', deduction_mode: 'manual' },
   { name: 'Spotify', amount: '119', category: 'subscriptions', frequency: 'monthly', day_of_month: '10', deduction_mode: 'auto' },
-  { name: 'Bus pass', amount: '500', category: 'transportation', frequency: 'weekly', weekday: '0', deduction_mode: 'manual' },
+  { name: 'Bus pass', amount: '500', category: 'transportation', deduction_mode: 'manual' },
 ]
 
 const MODES = [
   { value: 'auto', icon: Zap, title: 'Deduct automatically',
     text: 'Recorded as an expense on each due date until you change it. Best for rent, subscriptions and fees.' },
   { value: 'manual', icon: Hand, title: 'Deduct when I tap',
-    text: 'Money is kept aside, and you tap "Spent" when it happens. Best for tea, snacks or outings.' },
+    text: 'Nothing is planned or kept aside. Tap "Spent" each time you buy it. Best for tea, snacks or outings.' },
 ]
 
 const blank = () => ({ name: '', amount: '', category: 'food', frequency: 'daily', weekday: '6', day_of_month: '1',
@@ -46,7 +47,7 @@ export function RecurringForm({ initial, onSaved, onCancel }) {
   const isEdit = Boolean(initial?.id)
   const [form, setForm] = useState(() => initial?.id ? {
     name: initial.name, amount: paiseToRupeesInput(initial.amount_paise), category: initial.category,
-    frequency: initial.frequency, weekday: String(initial.weekday ?? 6), day_of_month: String(initial.day_of_month ?? 1),
+    frequency: initial.frequency || 'daily', weekday: String(initial.weekday ?? 6), day_of_month: String(initial.day_of_month ?? 1),
     start_date: initial.start_date, end_date: initial.end_date || '', payment_method: initial.payment_method,
     deduction_mode: initial.deduction_mode || 'manual',
   } : { ...blank(), ...(initial || {}) })
@@ -70,7 +71,8 @@ export function RecurringForm({ initial, onSaved, onCancel }) {
   const dueThisMonth = form.frequency === 'monthly' && Number.isInteger(domNum) && domNum >= 1 && domNum < now.getDate()
     ? toISO(new Date(now.getFullYear(), now.getMonth(), domNum)) : null
   const nextDue = dueThisMonth ? toISO(new Date(now.getFullYear(), now.getMonth() + 1, domNum)) : null
-  const offerThisMonth = !isEdit && dueThisMonth && form.start_date > dueThisMonth && (!form.end_date || form.end_date >= dueThisMonth)
+  const isTap = form.deduction_mode === 'manual'
+  const offerThisMonth = !isEdit && !isTap && dueThisMonth && form.start_date > dueThisMonth && (!form.end_date || form.end_date >= dueThisMonth)
   const monthName = now.toLocaleString('en-IN', { month: 'long' })
   const amountPreview = rupeesToPaise(form.amount)
 
@@ -82,12 +84,17 @@ export function RecurringForm({ initial, onSaved, onCancel }) {
     const v = {}
     if (!form.name.trim()) v.name = 'Give it a name, e.g. "Room rent" or "Tea".'
     if (!amount) v.amount = 'Enter an amount greater than ₹0.'
-    if (form.frequency === 'monthly' && !(Number.isInteger(dom) && dom >= 1 && dom <= 28)) v.day_of_month = 'Pick a day from 1 to 28.'
-    if (!form.start_date) v.start_date = 'Pick a start date.'
-    if (form.end_date && form.end_date < form.start_date) v.end_date = 'End date must be after the start date.'
+    if (!isTap) {
+      if (form.frequency === 'monthly' && !(Number.isInteger(dom) && dom >= 1 && dom <= 28)) v.day_of_month = 'Pick a day from 1 to 28.'
+      if (!form.start_date) v.start_date = 'Pick a start date.'
+      if (form.end_date && form.end_date < form.start_date) v.end_date = 'End date must be after the start date.'
+    }
     setErrors(v)
     if (Object.keys(v).length) return
-    const payload = {
+    const payload = isTap ? {
+      name: form.name.trim(), amount_paise: amount, category: form.category, payment_method: form.payment_method,
+      deduction_mode: 'manual',
+    } : {
       name: form.name.trim(), amount_paise: amount, category: form.category, frequency: form.frequency,
       weekday: form.frequency === 'weekly' ? Number(form.weekday) : null,
       day_of_month: form.frequency === 'monthly' ? dom : null,
@@ -127,6 +134,21 @@ export function RecurringForm({ initial, onSaved, onCancel }) {
         {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
       </Select>
       <div>
+        <span className="mb-1.5 block text-sm font-medium text-slate-700">How should it be deducted?</span>
+        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Deduction mode">
+          {MODES.map(({ value, icon: Icon, title, text }) => (
+            <button type="button" key={value} role="radio" aria-checked={form.deduction_mode === value}
+              onClick={() => { setForm({ ...form, deduction_mode: value }); setModeTouched(true) }}
+              className={`rounded-xl border p-3 text-left transition ${form.deduction_mode === value ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-500' : 'border-slate-200 hover:bg-slate-50'}`}>
+              <span className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Icon className="h-4 w-4 text-brand-700" /> {title}</span>
+              <span className="mt-1 block text-xs text-slate-600">{text}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!isTap && (<>
+      <div>
         <span className="mb-1.5 block text-sm font-medium text-slate-700">How often?</span>
         <div className="inline-flex rounded-lg bg-slate-100 p-1" role="radiogroup" aria-label="Frequency">
           {['daily', 'weekly', 'monthly'].map((f) => (
@@ -145,20 +167,6 @@ export function RecurringForm({ initial, onSaved, onCancel }) {
       {form.frequency === 'monthly' && (
         <Field id="r-dom" label="Day of the month" type="number" min={1} max={28} value={form.day_of_month} onChange={set('day_of_month')} error={errors.day_of_month} />
       )}
-
-      <div>
-        <span className="mb-1.5 block text-sm font-medium text-slate-700">How should it be deducted?</span>
-        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Deduction mode">
-          {MODES.map(({ value, icon: Icon, title, text }) => (
-            <button type="button" key={value} role="radio" aria-checked={form.deduction_mode === value}
-              onClick={() => { setForm({ ...form, deduction_mode: value }); setModeTouched(true) }}
-              className={`rounded-xl border p-3 text-left transition ${form.deduction_mode === value ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-500' : 'border-slate-200 hover:bg-slate-50'}`}>
-              <span className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Icon className="h-4 w-4 text-brand-700" /> {title}</span>
-              <span className="mt-1 block text-xs text-slate-600">{text}</span>
-            </button>
-          ))}
-        </div>
-      </div>
 
       {offerThisMonth && (
         <div className="rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200">
@@ -184,13 +192,14 @@ export function RecurringForm({ initial, onSaved, onCancel }) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="r-start" label="Starts" type="date" value={form.start_date} onChange={set('start_date')} error={errors.start_date}
-          hint={form.deduction_mode === 'auto' ? 'Past due dates (up to ~2 months) are recorded right away.' : undefined} />
+          hint="Past due dates (up to ~2 months) are recorded right away." />
         <Field id="r-end" label="Ends (optional)" type="date" value={form.end_date} onChange={set('end_date')} error={errors.end_date} />
       </div>
+      </>)}
       <Select id="r-pay" label="Usually paid with" value={form.payment_method} onChange={set('payment_method')}>
         {PAYMENT_METHODS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
       </Select>
-      {isEdit && <p className="text-xs text-slate-500">Changes apply to upcoming dates. Expenses already recorded stay as they are.</p>}
+      {isEdit && <p className="text-xs text-slate-500">{isTap ? 'The new price is used from your next tap. Expenses already recorded stay as they are.' : 'Changes apply to upcoming dates. Expenses already recorded stay as they are.'}</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
         <Button type="submit" loading={saving}>{isEdit ? 'Save changes' : 'Add recurring expense'}</Button>
@@ -207,8 +216,46 @@ export default function RecurringExpenses({ onChange }) {
   const [busy, setBusy] = useState(null)
   const [flash, setFlash] = useState('')
   const [actionError, setActionError] = useState('')
+  const [lastTap, setLastTap] = useState(null) // { expense, name } for Undo
+  const [otherFor, setOtherFor] = useState(null) // tap item id showing the one-off amount box
+  const [otherAmount, setOtherAmount] = useState('')
 
-  const changed = (msg) => { setFlash(msg); onChange?.() }
+  const changed = (msg) => { setFlash(msg); setLastTap(null); onChange?.() }
+
+  // Tap item: every tap records one expense today (optionally a one-off amount).
+  const spend = async (r, amountPaise) => {
+    setBusy(r.id)
+    setActionError('')
+    try {
+      const expense = await routineService.spend(r.id, amountPaise ? { amount_paise: amountPaise } : {})
+      setFlash('')
+      setLastTap({ expense, name: r.name })
+      setOtherFor(null)
+      onChange?.()
+    } catch (err) {
+      setActionError(getErrorMessage(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const undo = async () => {
+    const { expense, name } = lastTap
+    setBusy('undo')
+    try {
+      await expenseService.remove(expense.id)
+      changed(`Removed ${formatINR(expense.amount_paise)} for "${name}".`)
+    } catch (err) {
+      setActionError(getErrorMessage(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const submitOther = (r) => (e) => {
+    e.preventDefault()
+    const paise = rupeesToPaise(otherAmount)
+    if (!paise) { setActionError('Enter an amount greater than ₹0.'); return }
+    spend(r, paise)
+  }
 
   const toggle = async (r) => {
     setBusy(r.id)
@@ -216,7 +263,7 @@ export default function RecurringExpenses({ onChange }) {
     try {
       const updated = r.active ? await routineService.pause(r.id) : await routineService.resume(r.id)
       setData((list) => list.map((x) => (x.id === r.id ? updated : x)))
-      changed(r.active ? `"${r.name}" paused. Its upcoming dates no longer reserve money.` : `"${r.name}" resumed.`)
+      changed(r.active ? (r.deduction_mode === 'auto' ? `"${r.name}" paused. Its upcoming dates no longer reserve money.` : `"${r.name}" paused.`) : `"${r.name}" resumed.`)
     } catch (err) {
       setActionError(getErrorMessage(err))
     } finally {
@@ -243,7 +290,7 @@ export default function RecurringExpenses({ onChange }) {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 font-medium text-slate-900"><Repeat className="h-4 w-4 text-brand-700" /> Recurring expenses</h2>
-          <p className="text-xs text-slate-500">Rent, subscriptions and daily habits. Money is kept aside before each due date.</p>
+          <p className="text-xs text-slate-500">Rent and subscriptions are deducted on their due date. Tap items (tea, snacks) are recorded when you tap Spent.</p>
         </div>
         <div className="flex gap-2">
           <Link to="/planned"><Button variant="secondary" className="px-3 py-1.5"><CalendarClock className="h-4 w-4" /> Calendar</Button></Link>
@@ -252,6 +299,14 @@ export default function RecurringExpenses({ onChange }) {
       </div>
       <div className="space-y-2">
         <Alert type="success">{flash}</Alert>
+        {lastTap && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 ring-1 ring-emerald-200">
+            <span className="flex items-center gap-1.5"><Check className="h-4 w-4" /> {formatINR(lastTap.expense.amount_paise)} for "{lastTap.name}" recorded as spent today.</span>
+            <button onClick={undo} disabled={busy === 'undo'} className="inline-flex items-center gap-1 font-medium underline underline-offset-2 disabled:opacity-50">
+              <Undo2 className="h-3.5 w-3.5" /> Undo
+            </button>
+          </div>
+        )}
         <Alert>{actionError}</Alert>
       </div>
 
@@ -259,7 +314,7 @@ export default function RecurringExpenses({ onChange }) {
         <div className="space-y-2"><Alert>{error}</Alert><Button variant="secondary" onClick={() => reload()}>Try again</Button></div>
       ) : items.length === 0 ? (
         <EmptyState icon={Repeat} title="No recurring expenses yet" action={<Button onClick={() => setEditing({})}><Plus className="h-4 w-4" /> Add your first one</Button>}>
-          Add rent to have it deducted automatically each month, or a daily tea you record with one tap.
+          Add rent to have it deducted automatically each month, or a tea you record with one tap whenever you buy it.
         </EmptyState>
       ) : (
         <ul className="divide-y divide-slate-100">
@@ -272,10 +327,32 @@ export default function RecurringExpenses({ onChange }) {
                   <ModeBadge mode={r.deduction_mode} />
                   {!r.active && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">Paused</span>}
                 </p>
-                <p className="text-xs text-slate-500">{formatINR(r.amount_paise)} · {describeSchedule(r)} · from {fmtDate(r.start_date)}{r.end_date ? ` to ${fmtDate(r.end_date)}` : ''}</p>
+                <p className="text-xs text-slate-500">{formatINR(r.amount_paise)} · {describeSchedule(r)}{r.deduction_mode === 'auto' ? ` · from ${fmtDate(r.start_date)}${r.end_date ? ` to ${fmtDate(r.end_date)}` : ''}` : ''}</p>
               </div>
+              {r.deduction_mode !== 'auto' && r.active && (otherFor === r.id ? (
+                <form onSubmit={submitOther(r)} className="flex items-center gap-1">
+                  <label className="sr-only" htmlFor={`other-${r.id}`}>Amount for {r.name} this time</label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-xs text-slate-500">₹</span>
+                    <input id={`other-${r.id}`} autoFocus inputMode="decimal" value={otherAmount} onChange={(e) => setOtherAmount(e.target.value)}
+                      className="w-20 rounded-lg border border-slate-300 py-1.5 pl-5 pr-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
+                  </div>
+                  <Button type="submit" loading={busy === r.id} className="px-2.5 py-1.5" aria-label={`Record this amount for ${r.name}`}><Check className="h-4 w-4" /></Button>
+                  <button type="button" onClick={() => setOtherFor(null)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Cancel"><X className="h-4 w-4" /></button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <Button onClick={() => spend(r)} loading={busy === r.id} className="px-3 py-1.5" aria-label={`Mark ${r.name} as spent`}>
+                    <Check className="h-4 w-4" /> Spent
+                  </Button>
+                  <button onClick={() => { setOtherFor(r.id); setOtherAmount(paiseToRupeesInput(r.amount_paise)) }}
+                    className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="Spent a different amount this time" aria-label={`Spent a different amount on ${r.name}`}>
+                    <IndianRupee className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
               <div className="flex shrink-0 gap-1">
-                <button onClick={() => setEditing(r)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label={`Edit ${r.name}`}><Pencil className="h-4 w-4" /></button>
+                <button onClick={() => setEditing(r)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title={r.deduction_mode === 'auto' ? 'Edit' : 'Edit (change the saved price)'} aria-label={`Edit ${r.name}`}><Pencil className="h-4 w-4" /></button>
                 <button onClick={() => toggle(r)} disabled={busy === r.id} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label={r.active ? `Pause ${r.name}` : `Resume ${r.name}`}>
                   {r.active ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                 </button>
@@ -297,7 +374,7 @@ export default function RecurringExpenses({ onChange }) {
               const thisMonth = saved.this_month_expense_id ? ` ${formatINR(saved.amount_paise)} recorded for this month.` : ''
               changed(isEdit ? `"${saved.name}" updated.`
                 : saved.deduction_mode === 'auto' ? `"${saved.name}" added.${thisMonth} It will be deducted automatically on each due date.`
-                  : `"${saved.name}" added.${thisMonth} Tap "Spent" when it happens.`)
+                  : `"${saved.name}" added. Tap "Spent" each time you buy it.`)
               setEditing(null)
             }}
           />
@@ -307,7 +384,7 @@ export default function RecurringExpenses({ onChange }) {
       <ConfirmDialog
         open={Boolean(toDelete)}
         title="Delete recurring expense?"
-        message={toDelete && `"${toDelete.name}" and its upcoming dates will be removed. Expenses already recorded are kept.`}
+        message={toDelete && (toDelete.deduction_mode === 'auto' ? `"${toDelete.name}" and its upcoming dates will be removed. Expenses already recorded are kept.` : `"${toDelete.name}" will be removed. Expenses already recorded are kept.`)}
         onConfirm={remove}
         onClose={() => setToDelete(null)}
         loading={busy === toDelete?.id}

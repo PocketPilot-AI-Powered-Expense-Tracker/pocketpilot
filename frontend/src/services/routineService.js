@@ -7,6 +7,8 @@ export const routineService = {
   pause: (id) => api.post(`/api/routines/${id}/pause`).then((r) => r.data),
   resume: (id) => api.post(`/api/routines/${id}/resume`).then((r) => r.data),
   remove: (id) => api.delete(`/api/routines/${id}`),
+  // Tap item: record one expense today (saved price, or a one-off amount_paise)
+  spend: (id, data = {}) => api.post(`/api/routines/${id}/spend`, data).then((r) => r.data),
 }
 
 export const occurrenceService = {

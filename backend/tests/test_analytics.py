@@ -9,7 +9,7 @@ def test_dashboard_combines_everything_without_double_counting(client, budget_us
                                      "counts_as_planned": True}, headers=h)
     client.post("/api/income", json={"amount_paise": 100000, "source": "Gift", "date": "2026-11-08"}, headers=h)
     client.post("/api/routines", json={"name": "Movie", "amount_paise": 30000, "category": "entertainment",
-                                       "frequency": "monthly", "day_of_month": 20}, headers=h)
+                                       "frequency": "monthly", "day_of_month": 20, "deduction_mode": "auto"}, headers=h)
 
     res = client.get("/api/analytics/dashboard", headers=h)
     assert res.status_code == 200, res.text

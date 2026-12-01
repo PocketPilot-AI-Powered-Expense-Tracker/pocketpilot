@@ -169,7 +169,7 @@ def test_change_sunday_food_routine(client, budget_user):
 def test_skip_planned_movie(client, budget_user):
     h = budget_user["headers"]
     client.post("/api/routines", json={"name": "Movie", "amount_paise": 30000, "category": "entertainment",
-                                       "frequency": "monthly", "day_of_month": 20}, headers=h)
+                                       "frequency": "monthly", "day_of_month": 20, "deduction_mode": "auto"}, headers=h)
     reserved = safe(client, h)["reserved_upcoming_paise"]
     p = propose(client, h, "Skip my planned movie expense this week.")
     assert p["action"] == "skip_occurrence", p
@@ -263,7 +263,7 @@ def test_report_numbers_match_engine(client, budget_user):
     add_expense(client, h, 30000)
     add_expense(client, h, 20000, date="2026-10-10")
     client.post("/api/routines", json={"name": "Movie", "amount_paise": 30000, "category": "entertainment",
-                                       "frequency": "monthly", "day_of_month": 20}, headers=h)
+                                       "frequency": "monthly", "day_of_month": 20, "deduction_mode": "auto"}, headers=h)
     r = client.get("/api/ai/report", headers=h).json()
     s = safe(client, h)
     assert r["totals"]["expenses_paise"] == s["actual_expenses_paise"] == 30000

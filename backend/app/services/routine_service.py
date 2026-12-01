@@ -15,7 +15,7 @@ from fastapi import HTTPException, status
 from pymongo import ReturnDocument
 from pymongo.errors import BulkWriteError
 
-from app.schemas.routine import RoutineIn, RoutineOut
+from app.schemas.routine import QuickSpendRequest, RoutineIn, RoutineOut
 from app.utils import dates
 from app.utils.ids import parse_object_id
 from app.utils.serialize import date_str, to_out
@@ -32,6 +32,8 @@ def rule_dates(rule: dict, start: date, end: date) -> list[date]:
     start = max(start, rule_start)
     if rule_end:
         end = min(end, rule_end)
+    if not rule.get("frequency"):  # tap items have no schedule
+        return []
     out, d = [], start
     while d <= end:
         f = rule["frequency"]
@@ -90,16 +92,25 @@ async def _insert_missing(db, user_id, rules: list[dict], start: date, end: date
 
 
 async def ensure_occurrences(db, user_id, start: date, end: date, *, earliest: date) -> None:
-    """Create any missing planned occurrences for active rules within [start, end], then
-    record any automatic deductions that are due. `earliest` (the current period start)
-    stops back-filling old months for tap-to-record expenses."""
+    """Create any missing planned occurrences for active automatic rules within [start, end],
+    then record any automatic deductions that are due. Tap items are never scheduled, and any
+    planned dates left over from before (when tap items were scheduled) are removed so they
+    stop reserving money. `earliest` (the current period start) stops back-filling old months."""
+    await _clear_tap_item_plans(db, user_id)
     start = max(start, earliest)
     if end >= start:
         if (end - start).days > MAX_GENERATION_DAYS:
             end = start + timedelta(days=MAX_GENERATION_DAYS)
-        rules = await db.recurring_rules.find({"user_id": user_id, "active": True}).to_list(None)
+        rules = await db.recurring_rules.find({"user_id": user_id, "active": True, "deduction_mode": "auto"}).to_list(None)
         await _insert_missing(db, user_id, rules, start, end)
     await apply_auto_deductions(db, user_id)
+
+
+async def _clear_tap_item_plans(db, user_id) -> None:
+    tap_ids = [r["_id"] for r in await db.recurring_rules.find(
+        {"user_id": user_id, "deduction_mode": {"$ne": "auto"}}, {"_id": 1}).to_list(None)]
+    if tap_ids:
+        await db.planned_occurrences.delete_many({"user_id": user_id, "rule_id": {"$in": tap_ids}, "status": "planned"})
 
 
 async def apply_auto_deductions(db, user_id) -> int:
@@ -241,7 +252,27 @@ async def update_routine(db, user_id, rule_id: str, data: RoutineIn) -> RoutineO
          "scheduled_date": {"$gte": date_str(dates.app_today())}},
         {"$set": {"name": doc["name"], "amount_paise": doc["amount_paise"], "category": doc["category"]}},
     )
+    if doc.get("deduction_mode") != "auto":  # switched to a tap item: stop reserving money now
+        await _clear_tap_item_plans(db, user_id)
     return RoutineOut(**to_out(doc))
+
+
+async def spend_now(db, user_id, rule_id: str, data: QuickSpendRequest):
+    """Tap item "Spent": record one expense dated today at the saved price (or a one-off amount).
+    Each tap is a separate purchase, e.g. two teas = two taps."""
+    from app.schemas.expense import ExpenseIn
+    from app.services import expense_service
+
+    rule = await _get_rule(db, user_id, rule_id)
+    if rule.get("deduction_mode", "manual") == "auto":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Automatic expenses are recorded on their due date")
+    if not rule.get("active", True):
+        raise HTTPException(status.HTTP_409_CONFLICT, f'"{rule["name"]}" is paused. Resume it to record it.')
+    expense_in = ExpenseIn(amount_paise=data.amount_paise or rule["amount_paise"], category=rule["category"],
+                           description=rule["name"], date=dates.app_today(),
+                           payment_method=data.payment_method or rule.get("payment_method", "upi"),
+                           notes="Recorded with one tap")
+    return await expense_service.create_expense(db, user_id, expense_in, source="routine", extra={"rule_id": rule["_id"]})
 
 
 async def set_active(db, user_id, rule_id: str, active: bool) -> RoutineOut:

@@ -65,15 +65,25 @@ def run(c: httpx.Client) -> None:
     s1 = c.get("/api/analytics/safe-to-spend").json()
     check(s1["actual_expenses_paise"] == 15050, "Budget engine counts the expense")
 
-    rule = c.post("/api/routines", json={"name": "Smoke tea", "amount_paise": 3000, "category": "food", "frequency": "daily"}).json()
+    tap = c.post("/api/routines", json={"name": "Smoke tea", "amount_paise": 3000, "category": "food", "deduction_mode": "manual"}).json()
+    e1 = c.post(f"/api/routines/{tap['id']}/spend")
+    e2 = c.post(f"/api/routines/{tap['id']}/spend", json={"amount_paise": 3500})
+    check(e1.status_code == e2.status_code == 201 and e1.json()["id"] != e2.json()["id"], "Tap item: each tap records one expense")
+    check(c.get("/api/expenses", params={"q": "Smoke tea"}).json()["total_amount_paise"] == 6500, "Tap item: one-off amount used once")
+
+    rule = c.post("/api/routines", json={"name": "Smoke bus", "amount_paise": 2000, "category": "transportation",
+                                         "frequency": "daily", "deduction_mode": "auto"}).json()
     o1 = c.get("/api/occurrences").json()
     o2 = c.get("/api/occurrences").json()
     check(len(o1) > 0 and len(o1) == len(o2), "Occurrences generated once (unique index, no duplicates)")
-    first = o1[0]["id"]
-    check(c.post(f"/api/occurrences/{first}/spend").status_code == 200, "Mark planned expense spent")
-    check(c.post(f"/api/occurrences/{first}/spend").status_code == 409, "Second 'spent' rejected (exactly once)")
-    if len(o1) > 1:
-        check(c.post(f"/api/occurrences/{o1[1]['id']}/skip").status_code == 200, "Skip planned expense")
+    check(all(o["rule_id"] != tap["id"] for o in o1), "Tap items reserve nothing (no planned dates)")
+    planned = [o for o in o1 if o["status"] == "planned"]
+    if planned:  # none on the last day of the budget month
+        first = planned[0]["id"]
+        check(c.post(f"/api/occurrences/{first}/spend").status_code == 200, "Mark planned expense spent")
+        check(c.post(f"/api/occurrences/{first}/spend").status_code == 409, "Second 'spent' rejected (exactly once)")
+        if len(planned) > 1:
+            check(c.post(f"/api/occurrences/{planned[1]['id']}/skip").status_code == 200, "Skip planned expense")
     check(c.post(f"/api/routines/{rule['id']}/pause").json()["active"] is False, "Pause routine")
 
     ref = str(secrets.randbelow(9 * 10**11) + 10**11)
