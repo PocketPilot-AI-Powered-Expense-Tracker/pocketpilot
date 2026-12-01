@@ -114,7 +114,7 @@ Later changes from local testing:
 
 ## Change log
 
-- 2026-12-01 — Tap items: "Deduct when I tap" no longer has a schedule or reserves money; Spent (many taps/day), one-off amount, Undo, Edit price. 8 new tests (184 total); smoke test 31/31 on local Atlas. Not yet pushed/deployed.
+- 2026-12-01 — Tap items: "Deduct when I tap" no longer has a schedule or reserves money; Spent (many taps/day), one-off amount, Undo, Edit price. 8 new tests (184 total); smoke test 31/31 on local Atlas and on the live API. Pushed (eb19b10) and deployed.
 
 - 2026-11-30 — Deployed: Vercel frontend + Render API + Atlas. Live smoke test 27/27, browser register→dashboard check passed. Repo moved to the PocketPilot-AI-Powered-Expense-Tracker GitHub org.
 
